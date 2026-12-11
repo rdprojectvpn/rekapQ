@@ -121,7 +121,7 @@ function tambah() {
     added++;
   });
   if (!added && !dup) { input.focus(); return; }
-  if (added) { setTab("belum", false); input.value = ""; }
+  if (added) { setTab("belum", false); input.value = ""; autosizeInput(); }
   save(); render();
   dlgAdd.close();
   showPage("app");
@@ -197,6 +197,20 @@ function placeAddForm() {
     $(".sheet-slot").appendChild(form);
   }
   form.classList.toggle("in-side", wideMQ.matches);
+  autosizeInput();
+}
+
+// Di web kolom tambah berupa bar satu baris yang tumbuh sesuai isi
+const PH_HP = $("#input").placeholder;
+const PH_WEB = "Tulis order + deadline, mis. “Servis motor besok jam 09.00”";
+
+function autosizeInput() {
+  const el = $("#input");
+  el.rows = wideMQ.matches ? 1 : 6;
+  el.placeholder = wideMQ.matches ? PH_WEB : PH_HP;
+  if (!wideMQ.matches) { el.style.height = ""; return; }
+  el.style.height = "auto";
+  el.style.height = Math.min(el.scrollHeight + 2, 168) + "px";
 }
 
 function openAdd() {
@@ -253,8 +267,8 @@ function cardHTML(d, info) {
   const tags = dayTag + (open && info ? realtimeBadge(info.date) : "");
 
   const meta = info
-    ? `${escapeHtml(formatDeadline(info))}${open ? ` · <span class="countdown">${escapeHtml(countdown(info.date))}</span>` : ""}`
-    : '<span class="warn">⚠️ Deadline tidak terdeteksi</span>';
+    ? `<span class="when">${escapeHtml(formatDeadline(info))}</span>${open ? `<span class="left"><span class="countdown">${escapeHtml(countdown(info.date))}</span></span>` : ""}`
+    : '<span class="when warn">⚠️ Deadline tidak terdeteksi</span>';
 
   const manual = sortMode === "manual"
     ? '<button data-act="up" aria-label="Naik">▲</button><button data-act="down" aria-label="Turun">▼</button>' : "";
@@ -281,7 +295,8 @@ function render() {
   const list = visibleList(dates);
   const searching = $("#search").value.trim() !== "";
   $("#output").innerHTML = list.length
-    ? list.map((d) => cardHTML(d, dates.get(d.id))).join("")
+    ? '<div class="list-head"><span>Status</span><span>Order</span><span>Deadline</span><span>Sisa waktu</span><span></span></div>'
+      + list.map((d) => cardHTML(d, dates.get(d.id))).join("")
     : `<div class="empty">${
         data.length
           ? (searching ? "Tidak ada order yang cocok." : "Tidak ada order di tab ini.")
@@ -289,12 +304,41 @@ function render() {
       }</div>`;
   updateTabs();
   updateDashboard(dates);
+  renderRail(dates);
+}
+
+// Panel samping (hanya tampil di web): progres + deadline terdekat
+function renderRail(dates) {
+  const total = data.length;
+  const done = data.filter((x) => x.progress === "selesai").length;
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  const soon = data
+    .filter((x) => x.progress !== "selesai" && dates.get(x.id))
+    .sort((a, b) => dates.get(a.id).date - dates.get(b.id).date)
+    .slice(0, 5);
+  const items = soon.map((x) => {
+    const d = dates.get(x.id);
+    const cls = d.date < new Date() || dayStatus(d.date) === "today" ? "red" : dayStatus(d.date) === "tomorrow" ? "orange" : "blue";
+    return `<li><span class="dot ${cls}"></span><div><b>${escapeHtml(x.text)}</b><small>${escapeHtml(formatDeadline(d))} · ${escapeHtml(countdown(d.date))}</small></div></li>`;
+  }).join("");
+  $("#rail").innerHTML = `
+    <section class="card">
+      <h3>Progres</h3>
+      <div class="pct">${pct}<small>%</small></div>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      <p class="muted small">${done} dari ${total} order selesai</p>
+    </section>
+    <section class="card">
+      <h3>Deadline terdekat</h3>
+      ${items ? `<ul class="soon">${items}</ul>` : '<p class="muted small">Belum ada deadline aktif.</p>'}
+    </section>`;
 }
 
 function updateTabs() {
   const c = { belum: 0, proses: 0, selesai: 0 };
   data.forEach((x) => c[statusOf(x)]++);
   Object.keys(c).forEach((k) => ($("#count-" + k).textContent = c[k]));
+  $("#navCount").textContent = c.belum + c.proses;
   document.querySelectorAll(".status-tab").forEach((t) => {
     const on = t.dataset.tab === activeTab;
     t.classList.toggle("active", on);
@@ -349,7 +393,12 @@ function hideToast() { $("#toast").classList.remove("show"); }
 $("#btnOpenAdd").addEventListener("click", openAdd);
 $("#btnTambah").addEventListener("click", tambah);
 $("#addCancel").addEventListener("click", () => dlgAdd.close());
-$("#input").addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); tambah(); } });
+$("#input").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.isComposing) return;
+  // Ctrl/Cmd+Enter di mana saja; Enter biasa hanya di web (Shift+Enter = baris baru)
+  if (e.ctrlKey || e.metaKey || (wideMQ.matches && !e.shiftKey)) { e.preventDefault(); tambah(); }
+});
+$("#input").addEventListener("input", autosizeInput);
 
 $("#editSave").addEventListener("click", saveEdit);
 $("#editCancel").addEventListener("click", () => dlgEdit.close());
@@ -381,7 +430,7 @@ $("#output").addEventListener("click", (e) => {
 function showPage(page) {
   if (!PAGES.includes(page)) page = "app";
   document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + page));
-  document.querySelectorAll(".nav-item, .top-link").forEach((b) => b.classList.toggle("active", b.dataset.page === page));
+  document.querySelectorAll(".nav-item, .side-link").forEach((b) => b.classList.toggle("active", b.dataset.page === page));
   if (page === "app") render();
   window.scrollTo({ top: 0 });
   history.replaceState(null, "", "#" + page);
@@ -398,11 +447,11 @@ function applyTheme(light) {
   document.documentElement.classList.toggle("light", light);
   document.querySelector('meta[name="theme-color"]').setAttribute("content", light ? "#f1f4f9" : "#0b1220");
 }
-$("#themeBtn").addEventListener("click", () => {
+document.querySelectorAll(".theme-btn").forEach((b) => b.addEventListener("click", () => {
   const light = !document.documentElement.classList.contains("light");
   applyTheme(light);
   store.set("theme", light ? "light" : "dark");
-});
+}));
 
 // Pintasan: "/" fokus ke pencarian (desktop)
 document.addEventListener("keydown", (e) => {
@@ -417,7 +466,7 @@ function updateClock() {
   const n = new Date();
   const d = n.toLocaleDateString("id-ID", { weekday: "short", day: "numeric", month: "short" });
   const t = n.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(".", ":");
-  $("#clock").textContent = `${d} · ${t}`;
+  document.querySelectorAll(".clock").forEach((el) => (el.textContent = `${d} · ${t}`));
 }
 
 // =====================================================
